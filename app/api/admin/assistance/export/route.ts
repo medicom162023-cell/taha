@@ -1,19 +1,15 @@
-import { getAssistanceEnv, isAdminRequest } from '@/lib/assistance-admin';
+import { adminJson, getAssistanceEnv, isAdminRequest } from '@/lib/assistance-admin';
+import { csvCell } from '../../../../../lib/safe-csv';
 
 export const runtime = 'nodejs';
 
 type ExportRow = Record<string, string | number | null> & { id:number; raw_payload:string|null };
 type CustomFieldRow = { field_key:string; label:string };
 
-function csvCell(value: unknown) {
-  const text = value == null ? '' : String(value);
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
 export async function GET(request: Request) {
-  if (!(await isAdminRequest(request))) return Response.json({ message: 'غير مصرح.' }, { status: 401 });
+  if (!(await isAdminRequest(request))) return adminJson({ message: 'غير مصرح.' }, 401);
   const database = getAssistanceEnv().ASSISTANCE_DB;
-  if (!database) return Response.json({ message: 'قاعدة البيانات غير متاحة.' }, { status: 503 });
+  if (!database) return adminJson({ message: 'قاعدة البيانات غير متاحة.' }, 503);
   const coreHeaders = ['national_id','full_name','primary_phone','alternate_phone','birth_date','email','marital_status','governorate','original_address','current_governorate','current_address','housing_status','housing_type','submitted_at','updated_at'];
   let customFields: CustomFieldRow[] = [];
   try {

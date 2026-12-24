@@ -1,4 +1,5 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { readJsonObject } from '../../../lib/request-json';
 
 export const runtime = 'nodejs';
 
@@ -52,6 +53,7 @@ function phone(value: unknown, required = false) {
   const valueText = text(value, 16, required);
   if (valueText === null) return null;
   if (!valueText && !required) return '';
+  if (!/^\+?[0-9 -]+$/.test(valueText)) return null;
   const digits = valueText.replace(/\D/g, '');
   return digits.length >= 8 && digits.length <= 15 ? valueText : null;
 }
@@ -59,14 +61,14 @@ function phone(value: unknown, required = false) {
 function isDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const timestamp = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(timestamp) && timestamp <= Date.now();
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value && timestamp <= Date.now();
 }
 
 function people(value: unknown, max: number, requirements: { identity?: boolean; birthDate?: boolean; detail?: boolean }) {
   if (!Array.isArray(value) || value.length > max) return null;
   const result = [];
   for (const person of value as Person[]) {
-    if (!person || typeof person !== 'object') return null;
+    if (!person || typeof person !== 'object' || Array.isArray(person)) return null;
     const name = text(person.name, 120, true);
     const nationalId = requirements.identity ? text(person.nationalId, 9, true) : text(person.nationalId, 9);
     const birthDate = requirements.birthDate ? text(person.birthDate, 10, true) : text(person.birthDate, 10);
@@ -84,23 +86,16 @@ function json(message: string, status: number) {
 }
 
 export async function POST(request: Request) {
-  const contentType = request.headers.get('content-type') || '';
-  const contentLength = Number(request.headers.get('content-length') || 0);
-  if (!contentType.startsWith('application/json') || contentLength > 100_000) return json('الطلب غير صالح.', 400);
-
   const requestUrl = new URL(request.url);
   const origin = request.headers.get('origin');
   if (origin && origin !== requestUrl.origin) return json('مصدر الطلب غير مسموح.', 403);
 
-  let body: Submission;
-  try {
-    body = (await request.json()) as Submission;
-  } catch {
-    return json('تعذر قراءة بيانات الطلب.', 400);
-  }
+  const parsed = await readJsonObject(request, 100_000);
+  if (!parsed.ok) return json('الطلب غير صالح أو يتجاوز الحجم المسموح.', parsed.status);
+  const body: Submission = parsed.data;
 
   if (body.website) return json('تم استلام الطلب.', 200);
-  if (typeof body.startedAt !== 'number' || Date.now() - body.startedAt < 2_000 || Date.now() - body.startedAt > 86_400_000) {
+  if (typeof body.startedAt !== 'number' || !Number.isFinite(body.startedAt) || Date.now() - body.startedAt < 2_000 || Date.now() - body.startedAt > 86_400_000) {
     return json('انتهت جلسة النموذج. أعد تحميل الصفحة وحاول مجددًا.', 400);
   }
 
@@ -152,7 +147,7 @@ export async function POST(request: Request) {
     if (!database) return json('خدمة التسجيل غير متاحة مؤقتًا.', 503);
     if (!bindings.TURNSTILE_SECRET_KEY) return json('التحقق الأمني غير متاح مؤقتًا.', 503);
 
-    const validatedCustomFields: Record<string, string> = {};
+    const validatedCustomFields: Record<string, string> = Object.create(null);
     try {
       const configured = await database.prepare(`SELECT field_key AS fieldKey, field_type AS fieldType, options_json AS optionsJson, is_required AS isRequired FROM assistance_form_fields WHERE is_active = 1 AND is_core = 0 ORDER BY sort_order, id`).all<{
         fieldKey:string; fieldType:string; optionsJson:string; isRequired:number;
@@ -165,8 +160,8 @@ export async function POST(request: Request) {
         if ((field.fieldType === 'select' || field.fieldType === 'radio') && value && !options.includes(value)) return json('قيمة أحد الحقول الإضافية غير صحيحة.', 422);
         validatedCustomFields[field.fieldKey] = value || '';
       }
-    } catch (error) {
-      console.error('Custom fields validation unavailable', error);
+    } catch {
+      console.error('Custom fields validation unavailable');
       return json('إعدادات الاستمارة غير متاحة مؤقتًا.', 503);
     }
 
@@ -195,32 +190,15 @@ export async function POST(request: Request) {
         current_governorate, current_address, housing_status, housing_type,
         consent, source, raw_payload, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'native-web-form', ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(national_id) DO UPDATE SET
-        submitted_at = excluded.submitted_at,
-        full_name = excluded.full_name,
-        primary_phone = excluded.primary_phone,
-        alternate_phone = excluded.alternate_phone,
-        birth_date = excluded.birth_date,
-        email = excluded.email,
-        marital_status = excluded.marital_status,
-        governorate = excluded.governorate,
-        original_address = excluded.original_address,
-        current_governorate = excluded.current_governorate,
-        current_address = excluded.current_address,
-        housing_status = excluded.housing_status,
-        housing_type = excluded.housing_type,
-        consent = 1,
-        source = 'native-web-form',
-        raw_payload = excluded.raw_payload,
-        updated_at = CURRENT_TIMESTAMP
+      ON CONFLICT(national_id) DO NOTHING
     `).bind(
       nationalId, submittedAt, fullName, primaryPhone, alternatePhone || null,
       birthDate, email || null, maritalStatus, governorate, originalAddress,
       currentGovernorate, currentAddress, housingStatus, housingType || null, payloadWithCustomFields,
     ).run();
-    return json('تم تسجيل طلبك بنجاح. عند وجود طلب سابق لنفس رقم الهوية، تم اعتماد هذا الطلب باعتباره الأحدث.', 200);
-  } catch (error) {
-    console.error('Assistance application submission failed', error);
+    return json('تم استلام طلبك. إذا كان لديك طلب سابق، فلن يتم استبداله. يرجى التواصل مع الإدارة لتصحيح البيانات.', 200);
+  } catch {
+    console.error('Assistance application submission failed');
     return json('تعذر حفظ الطلب حاليًا. يرجى المحاولة لاحقًا.', 500);
   }
 }

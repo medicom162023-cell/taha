@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 
 const production = 'aard.ps';
 const www = 'www.aard.ps';
@@ -17,6 +18,7 @@ const hooks = registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier.endsWith('/request-json')) return nextResolve(specifier + '.ts', context);
     return nextResolve(specifier, context);
   },
 });
@@ -73,6 +75,8 @@ for (const scenario of cases) {
         prepare(query) {
           if (query.trim().startsWith('SELECT')) return { all: async () => ({ results: [] }) };
           assert.match(query, /INSERT INTO assistance_applications/);
+          assert.match(query, /ON CONFLICT\(national_id\) DO NOTHING/);
+          assert.doesNotMatch(query, /DO UPDATE/i);
           return { bind: (...values) => ({ run: async () => {
             writes += 1;
             const payload = JSON.parse(values.at(-1));
@@ -113,3 +117,43 @@ for (const scenario of cases) {
     assert.equal(verify.mock.callCount(), scenario.calls ?? 1);
   });
 }
+
+
+test('duplicate national ID cannot overwrite existing record (real SQLite)', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => { sqlite.close(); delete globalThis.__assistanceTestContext; });
+  sqlite.exec(`CREATE TABLE assistance_applications (
+    national_id TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, full_name TEXT NOT NULL,
+    primary_phone TEXT NOT NULL, alternate_phone TEXT, birth_date TEXT NOT NULL, email TEXT,
+    marital_status TEXT NOT NULL, governorate TEXT NOT NULL, original_address TEXT NOT NULL,
+    current_governorate TEXT NOT NULL, current_address TEXT NOT NULL, housing_status TEXT NOT NULL,
+    housing_type TEXT, consent INTEGER NOT NULL, source TEXT NOT NULL, raw_payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ); CREATE TABLE assistance_form_fields(field_key TEXT, field_type TEXT, options_json TEXT, is_required INTEGER, is_active INTEGER, is_core INTEGER, sort_order INTEGER, id INTEGER);`);
+  globalThis.__assistanceTestContext = { env: {
+    TURNSTILE_SECRET_KEY: 'fake-test-secret',
+    ASSISTANCE_DB: { prepare(query) {
+      const stmt = sqlite.prepare(query);
+      return { all: async () => ({ results: stmt.all() }), bind: (...values) => ({ run: async () => stmt.run(...values) }) };
+    } },
+  } };
+  t.mock.method(globalThis,'fetch',async()=>Response.json({success:true,hostname:production}));
+  const submit = (fullName, primaryPhone) => POST(new Request(`https://${production}/api/assistance-applications`, {
+    method:'POST',headers:{'content-type':'application/json',origin:`https://${production}`},
+    body:JSON.stringify({
+      fullName,nationalId:'000000000',primaryPhone,birthDate:'1990-01-01',maritalStatus:'مطلق',
+      governorate:'غزة',originalAddress:'Synthetic',currentGovernorate:'غزة',currentAddress:'Synthetic',
+      housingStatus:'لا يوجد ضرر صالح للسكن',consent:'yes',startedAt:Date.now()-5000,
+      turnstileToken:'fake-test-token',children:[],chronicPatients:[],peopleWithDisabilities:[],warInjured:[],
+    }),
+  }));
+  const first=await submit('Original synthetic','00000000');
+  assert.equal(first.status,200);
+  const duplicate=await submit('Different synthetic','11111111');
+  assert.equal(duplicate.status,200);
+  assert.equal(await duplicate.text(),await first.text());
+  const records=sqlite.prepare('SELECT full_name, primary_phone FROM assistance_applications').all();
+  assert.equal(records.length,1);
+  assert.equal(records[0].full_name,'Original synthetic');
+  assert.equal(records[0].primary_phone,'00000000');
+});

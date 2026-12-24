@@ -1,4 +1,5 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { matchingTotpCounter, validTotpSecret } from './admin-totp';
 
 export type D1Statement = {
   bind(...values: unknown[]): D1Statement;
@@ -13,6 +14,7 @@ type AssistanceEnv = {
   ASSISTANCE_DB?: AssistanceDatabase;
   ADMIN_PASSWORD?: string;
   ADMIN_SESSION_SECRET?: string;
+  ADMIN_TOTP_SECRET?: string;
 };
 
 export function getAssistanceEnv() {
@@ -54,20 +56,23 @@ export async function createAdminSession() {
   if (!secret) throw new Error('ADMIN_SESSION_SECRET is not configured');
   const expires = Date.now() + 8 * 60 * 60 * 1000;
   const nonce = crypto.randomUUID();
-  const payload = `${expires}.${nonce}`;
+  const payload = `v2.${expires}.${nonce}`;
   return `${payload}.${await hmac(payload, secret)}`;
 }
 
 export async function isAdminRequest(request: Request) {
   const secret = getAssistanceEnv().ADMIN_SESSION_SECRET;
-  if (!secret) return false;
+  const totpSecret = getAssistanceEnv().ADMIN_TOTP_SECRET;
+  if (!secret || !totpSecret || !validTotpSecret(totpSecret)) return false;
   const cookie = request.headers.get('cookie')?.split(';').map((item) => item.trim()).find((item) => item.startsWith('aard_admin_session='));
   const token = cookie?.slice('aard_admin_session='.length);
   if (!token) return false;
-  const [expiresText, nonce, signature] = token.split('.');
+  const parts = token.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v2') return false;
+  const [, expiresText, nonce, signature] = parts;
   const expires = Number(expiresText);
-  if (!expires || expires < Date.now() || !nonce || !signature) return false;
-  return safeEqual(signature, await hmac(`${expiresText}.${nonce}`, secret));
+  if (!Number.isFinite(expires) || expires < Date.now() || expires > Date.now() + 8 * 60 * 60 * 1000 || !nonce || !signature) return false;
+  return safeEqual(signature, await hmac(`v2.${expiresText}.${nonce}`, secret));
 }
 
 export function adminJson(data: unknown, status = 200) {
@@ -76,5 +81,46 @@ export function adminJson(data: unknown, status = 200) {
 
 export function sameOrigin(request: Request) {
   const origin = request.headers.get('origin');
-  return !origin || origin === new URL(request.url).origin;
+  return origin === new URL(request.url).origin;
+}
+
+
+export function adminSecurityConfigured() {
+  const env = getAssistanceEnv();
+  return Boolean(env.ASSISTANCE_DB && env.ADMIN_PASSWORD && env.ADMIN_SESSION_SECRET && env.ADMIN_TOTP_SECRET && validTotpSecret(env.ADMIN_TOTP_SECRET));
+}
+
+// Shared, atomic D1 window; no raw IP addresses are stored. Missing IPs share a bucket.
+export async function allowAdminLoginAttempt(request: Request, now = Date.now()) {
+  const { ASSISTANCE_DB: db, ADMIN_SESSION_SECRET: secret } = getAssistanceEnv();
+  if (!db || !secret) throw new Error('Admin security not configured');
+  const windowMs = 5 * 60_000;
+  const window = Math.floor(now / windowMs) * windowMs;
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const bucket = await hmac(`login:${ip}`, secret);
+  await db.prepare('DELETE FROM assistance_admin_login_limits WHERE window_start < ?').bind(window - windowMs).run();
+  const result = await db.prepare(`
+    INSERT INTO assistance_admin_login_limits (bucket_key, window_start, attempts) VALUES (?, ?, 1)
+    ON CONFLICT(bucket_key) DO UPDATE SET
+      attempts = CASE WHEN window_start < excluded.window_start THEN 1 ELSE MIN(attempts + 1, 6) END,
+      window_start = MAX(window_start, excluded.window_start)
+    RETURNING attempts
+  `).bind(bucket, window).first<{ attempts: number }>();
+  if (!result) throw new Error('Login limiter unavailable');
+  return { allowed: result.attempts <= 5, retryAfter: Math.max(1, Math.ceil((window + windowMs - now) / 1000)) };
+}
+
+export async function consumeAdminTotp(code: string, now = Date.now()) {
+  const { ASSISTANCE_DB: db, ADMIN_SESSION_SECRET: secret, ADMIN_TOTP_SECRET: totpSecret } = getAssistanceEnv();
+  if (!db || !secret || !totpSecret) throw new Error('Admin security not configured');
+  const counter = await matchingTotpCounter(totpSecret, code, now);
+  if (counter === null) return false;
+  const key = await hmac(`totp:${totpSecret.trim().toUpperCase()}`, secret);
+  const result = await db.prepare(`
+    INSERT INTO assistance_admin_totp_replay (credential_key, last_counter) VALUES (?, ?)
+    ON CONFLICT(credential_key) DO UPDATE SET last_counter = excluded.last_counter
+      WHERE excluded.last_counter > last_counter
+    RETURNING last_counter
+  `).bind(key, counter).first<{ last_counter: number }>();
+  return Boolean(result);
 }

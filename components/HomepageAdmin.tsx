@@ -27,6 +27,7 @@ function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; 
 export default function HomepageAdmin() {
   const [authenticated, setAuthenticated] = useState(false);
   const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
   const [message, setMessage] = useState('');
   const [active, setActive] = useState<HomepageSection>('hero');
   const [content, setContent] = useState<HomepageContent>(clone(defaultHomepageContent));
@@ -43,9 +44,9 @@ export default function HomepageAdmin() {
 
   async function login(event: FormEvent) {
     event.preventDefault(); setMessage('جارٍ التحقق...');
-    const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+    const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password, otp }) });
     const data = await response.json() as { message?: string }; setMessage(data.message || '');
-    if (response.ok) { setPassword(''); await load(); }
+    if (response.ok) { setPassword(''); setOtp(''); await load(); }
   }
 
   async function save() {
@@ -54,7 +55,7 @@ export default function HomepageAdmin() {
     const data = await response.json() as { message?: string }; setMessage(data.message || ''); setSaving(false);
   }
 
-  if (!authenticated) return <form onSubmit={login} className="mx-auto mt-16 max-w-md rounded-2xl border bg-white p-7 shadow-lg"><h1 className="mb-2 text-2xl font-extrabold text-[#00466f]">دخول إدارة الصفحة الرئيسية</h1><p className="mb-6 text-sm text-slate-500">استخدم كلمة مرور الإدارة نفسها</p><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required className="form-input" placeholder="كلمة مرور الإدارة" /><button className="mt-4 w-full rounded-lg bg-[#51c698] p-3 font-bold text-white">دخول</button>{message && <p className="mt-3 text-sm">{message}</p>}</form>;
+  if (!authenticated) return <form onSubmit={login} className="mx-auto mt-16 max-w-md rounded-2xl border bg-white p-7 shadow-lg"><h1 className="mb-2 text-2xl font-extrabold text-[#00466f]">دخول إدارة الصفحة الرئيسية</h1><p className="mb-6 text-sm text-slate-500">استخدم كلمة مرور الإدارة نفسها</p><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required className="form-input" placeholder="كلمة مرور الإدارة" /><label className="mt-4 block text-sm font-bold">رمز التحقق من تطبيق المصادقة<input type="text" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(e)=>setOtp(e.target.value.replace(/\D/g, ""))} required className="form-input mt-2" /></label><button className="mt-4 w-full rounded-lg bg-[#51c698] p-3 font-bold text-white">دخول</button>{message && <p className="mt-3 text-sm">{message}</p>}</form>;
 
   return <div className="mx-auto max-w-[1450px] space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#00466f] p-6 text-white shadow-lg"><div><p className="text-sm text-[#8ee0c0]">لوحة إدارة المحتوى</p><h1 className="mt-1 text-3xl font-extrabold">إدارة الصفحة الرئيسية</h1><p className="mt-2 text-sm text-white/70">تعديل النصوص والصور والعناصر مع حفظ كل قسم منفصلًا</p></div><div className="flex gap-2"><a href="/" target="_blank" className="rounded-lg bg-white/10 px-4 py-2 font-bold">معاينة الموقع ↗</a><a href="/assistance-admin" className="rounded-lg bg-white/10 px-4 py-2 font-bold">إدارة المساعدات</a><button onClick={async () => { await fetch('/api/admin/login', { method: 'DELETE' }); setAuthenticated(false); }} className="rounded-lg border border-white/30 px-4 py-2">خروج</button></div></header>

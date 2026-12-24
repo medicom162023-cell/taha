@@ -1,3 +1,5 @@
+import { readJsonObject } from '../../../lib/request-json';
+
 export const runtime = 'nodejs';
 
 type Submission = { name?: unknown; email?: unknown; details?: unknown; website?: unknown; startedAt?: unknown };
@@ -21,19 +23,16 @@ function extract(html: string, pattern: RegExp) {
 }
 
 export async function POST(request: Request) {
-  const contentType = request.headers.get('content-type') || '';
-  const contentLength = Number(request.headers.get('content-length') || 0);
-  if (!contentType.startsWith('application/json') || contentLength > 20_000) return json('الطلب غير صالح.', 400);
   const requestUrl = new URL(request.url);
   const origin = request.headers.get('origin');
   if (origin && origin !== requestUrl.origin) return json('مصدر الطلب غير مسموح.', 403);
 
-  let body: Submission;
-  try { body = await request.json() as Submission; }
-  catch { return json('تعذر قراءة بيانات الرسالة.', 400); }
+  const parsed = await readJsonObject(request, 20_000);
+  if (!parsed.ok) return json('الطلب غير صالح.', parsed.status);
+  const body: Submission = parsed.data;
 
   if (body.website) return json('تم إرسال رسالتك بنجاح.', 200);
-  if (typeof body.startedAt !== 'number' || Date.now() - body.startedAt < 1500 || Date.now() - body.startedAt > 86_400_000) return json('أعد تحميل الصفحة وحاول مجددًا.', 400);
+  if (typeof body.startedAt !== 'number' || !Number.isFinite(body.startedAt) || Date.now() - body.startedAt < 1500 || Date.now() - body.startedAt > 86_400_000) return json('أعد تحميل الصفحة وحاول مجددًا.', 400);
 
   const name = clean(body.name, 120);
   const email = clean(body.email, 160);

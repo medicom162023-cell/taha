@@ -1,3 +1,4 @@
+import { readJsonObject } from '../../../../lib/request-json';
 import { adminJson, getAssistanceEnv, isAdminRequest, sameOrigin } from '@/lib/assistance-admin';
 
 export const runtime = 'nodejs';
@@ -30,7 +31,9 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return adminJson({ message: 'مصدر الطلب غير مسموح.' }, 403);
   const database = getAssistanceEnv().ASSISTANCE_DB;
   if (!database) return adminJson({ message: 'قاعدة البيانات غير متاحة.' }, 503);
-  const body = await request.json() as Record<string, unknown>;
+  const parsed = await readJsonObject(request, 20_000);
+  if (!parsed.ok) return adminJson({ message: 'الطلب غير صالح.' }, parsed.status);
+  const body = parsed.data;
   const label = clean(body.label, 120);
   const fieldType = clean(body.fieldType, 20);
   const helpText = clean(body.helpText, 240);
@@ -52,7 +55,9 @@ export async function PATCH(request: Request) {
   if (!sameOrigin(request)) return adminJson({ message: 'مصدر الطلب غير مسموح.' }, 403);
   const database = getAssistanceEnv().ASSISTANCE_DB;
   if (!database) return adminJson({ message: 'قاعدة البيانات غير متاحة.' }, 503);
-  const body = await request.json() as Record<string, unknown>;
+  const parsed = await readJsonObject(request, 20_000);
+  if (!parsed.ok) return adminJson({ message: 'الطلب غير صالح.' }, parsed.status);
+  const body = parsed.data;
   const id = Number(body.id);
   const current = await database.prepare('SELECT is_core AS isCore, field_key AS fieldKey FROM assistance_form_fields WHERE id = ?').bind(id).first<{ isCore: number; fieldKey: string }>();
   if (!current) return adminJson({ message: 'الحقل غير موجود.' }, 404);

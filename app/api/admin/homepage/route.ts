@@ -1,3 +1,4 @@
+import { readJsonObject } from '../../../../lib/request-json';
 import { adminJson, getAssistanceEnv, isAdminRequest, sameOrigin } from '@/lib/assistance-admin';
 import { defaultHomepageContent, isHomepageSection, type HomepageContent } from '@/lib/homepage-content';
 
@@ -26,8 +27,9 @@ export async function PATCH(request: Request) {
   if (!sameOrigin(request)) return adminJson({ message: 'مصدر الطلب غير مسموح.' }, 403);
   const database = getAssistanceEnv().ASSISTANCE_DB;
   if (!database) return adminJson({ message: 'قاعدة البيانات غير متاحة.' }, 503);
-  let body: { section?: unknown; content?: unknown };
-  try { body = await request.json() as typeof body; } catch { return adminJson({ message: 'الطلب غير صالح.' }, 400); }
+  const parsed = await readJsonObject(request, 110_000);
+  if (!parsed.ok) return adminJson({ message: 'الطلب غير صالح.' }, parsed.status);
+  const body = parsed.data;
   if (typeof body.section !== 'string' || !isHomepageSection(body.section) || !body.content || typeof body.content !== 'object') return adminJson({ message: 'بيانات القسم غير صالحة.' }, 400);
   if (!safeContent(body.content)) return adminJson({ message: 'مسارات الصور أو الروابط غير صالحة.' }, 400);
   const serialized = JSON.stringify(body.content);
