@@ -43,6 +43,11 @@ const childrenCases = [
 
 const cases = [
   ...childrenCases,
+  { name: 'reject staging hostname even when verification matches', host: 'aard-staging.aard-preview.workers.dev', result: { success: true, hostname: 'aard-staging.aard-preview.workers.dev' }, status: 403, writes: 0 },
+  { name: 'legacy honeypot never reports a saved application', host: production, website: 'autofilled', status: 422, writes: 0, calls: 0 },
+  { name: 'new honeypot never reports a saved application', host: production, submissionCheck: 'autofilled', status: 422, writes: 0, calls: 0 },
+  { name: 'failed database write cannot report a saved application', host: production, result: { success: true, hostname: production }, writeSuccess: false, status: 500, writes: 1 },
+  { name: 'successful write response but missing record cannot report success', host: production, result: { success: true, hostname: production }, persisted: false, status: 500, writes: 1 },
   { name: 'accept valid www token', host: www, result: { success: true, hostname: www }, status: 200, writes: 1 },
   { name: 'reject apex token on www', host: www, result: { success: true, hostname: production }, status: 403, writes: 0 },
   { name: 'reject www token on apex', host: production, result: { success: true, hostname: www }, status: 403, writes: 0 },
@@ -73,6 +78,7 @@ for (const scenario of cases) {
       TURNSTILE_SECRET_KEY: scenario.secret ?? 'fake-test-secret',
       ASSISTANCE_DB: {
         prepare(query) {
+          if (query.includes('SELECT id FROM assistance_applications')) return { bind: () => ({ first: async () => scenario.persisted === false ? null : {id: 1} }) };
           if (query.trim().startsWith('SELECT')) return { all: async () => ({ results: [] }) };
           assert.match(query, /INSERT INTO assistance_applications/);
           assert.match(query, /ON CONFLICT\(national_id\) DO NOTHING/);
@@ -86,6 +92,7 @@ for (const scenario of cases) {
               assert.equal(person.nationalId, scenario.children[index].nationalId);
               assert.equal(person.birthDate, scenario.children[index].birthDate);
             }
+            return {success: scenario.writeSuccess !== false};
           } }) };
         },
       },
@@ -108,10 +115,12 @@ for (const scenario of cases) {
         housingStatus: 'لا يوجد ضرر صالح للسكن', housingType: 'ملك',
         consent: 'yes', startedAt: Date.now() - 5000,
         turnstileToken: scenario.token ?? 'fake-test-token',
+        website: scenario.website, submissionCheck: scenario.submissionCheck,
         children: scenario.children ?? [], chronicPatients: [], peopleWithDisabilities: [], warInjured: [],
       }),
     }));
     assert.equal(response.status, scenario.status);
+    assert.equal((await response.json()).confirmed === true, scenario.status === 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.equal(writes, scenario.writes);
     assert.equal(verify.mock.callCount(), scenario.calls ?? 1);
@@ -123,7 +132,7 @@ test('duplicate national ID cannot overwrite existing record (real SQLite)', asy
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => { sqlite.close(); delete globalThis.__assistanceTestContext; });
   sqlite.exec(`CREATE TABLE assistance_applications (
-    national_id TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, full_name TEXT NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, national_id TEXT UNIQUE NOT NULL, submitted_at TEXT NOT NULL, full_name TEXT NOT NULL,
     primary_phone TEXT NOT NULL, alternate_phone TEXT, birth_date TEXT NOT NULL, email TEXT,
     marital_status TEXT NOT NULL, governorate TEXT NOT NULL, original_address TEXT NOT NULL,
     current_governorate TEXT NOT NULL, current_address TEXT NOT NULL, housing_status TEXT NOT NULL,
@@ -134,7 +143,7 @@ test('duplicate national ID cannot overwrite existing record (real SQLite)', asy
     TURNSTILE_SECRET_KEY: 'fake-test-secret',
     ASSISTANCE_DB: { prepare(query) {
       const stmt = sqlite.prepare(query);
-      return { all: async () => ({ results: stmt.all() }), bind: (...values) => ({ run: async () => stmt.run(...values) }) };
+      return { all: async () => ({ results: stmt.all() }), bind: (...values) => ({ run: async () => { stmt.run(...values); return {success:true}; }, first: async () => stmt.get(...values) ?? null }) };
     } },
   } };
   t.mock.method(globalThis,'fetch',async()=>Response.json({success:true,hostname:production}));
@@ -151,7 +160,9 @@ test('duplicate national ID cannot overwrite existing record (real SQLite)', asy
   assert.equal(first.status,200);
   const duplicate=await submit('Different synthetic','11111111');
   assert.equal(duplicate.status,200);
-  assert.equal(await duplicate.text(),await first.text());
+  const firstPayload=await first.json();
+  assert.equal(firstPayload.confirmed,true);
+  assert.deepEqual(await duplicate.json(),firstPayload);
   const records=sqlite.prepare('SELECT full_name, primary_phone FROM assistance_applications').all();
   assert.equal(records.length,1);
   assert.equal(records[0].full_name,'Original synthetic');

@@ -28,3 +28,10 @@ test('the initial assistance form renders no required child controls', () => {
   assert.match(html, /name="consent"/);
   assert.match(html, /class="cf-turnstile"/);
 });
+
+test('form only reports success for explicit confirmed persistence and avoids website autofill trap', () => {
+  const html = renderToStaticMarkup(React.createElement(Form));
+  assert.match(html, /name="submissionCheck"/);
+  assert.doesNotMatch(html, /name="website"/);
+  assert.match(source, /!response.ok \|\| result.confirmed !== true/);
+});

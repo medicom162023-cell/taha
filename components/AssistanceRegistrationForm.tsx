@@ -138,9 +138,9 @@ export default function AssistanceRegistrationForm() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const result = (await response.json()) as { message?: string };
-      if (!response.ok) throw new Error(result.message || 'تعذر إرسال الطلب.');
-      setStatus({ type: 'success', message: result.message || 'تم تسجيل الطلب بنجاح.' });
+      const result = (await response.json()) as { message?: string; confirmed?: boolean };
+      if (!response.ok || result.confirmed !== true) throw new Error(response.ok ? 'لم يتم تأكيد حفظ الطلب. يرجى المحاولة مجددًا.' : result.message || 'تعذر إرسال الطلب.');
+      setStatus({ type: 'success', message: result.message || 'تم تأكيد حفظ الطلب.' });
       form.reset();
       setMaritalStatus('');
       setHousingStatus('');
@@ -182,7 +182,7 @@ export default function AssistanceRegistrationForm() {
         </div>
       )}
 
-      <div className="hidden" aria-hidden="true"><input name="website" tabIndex={-1} autoComplete="off" /></div>
+      <div className="hidden" aria-hidden="true"><input name="submissionCheck" tabIndex={-1} autoComplete="off" /></div>
 
       <section className="form-section">
         <h2 className="form-section-title">البيانات الأساسية لرب الأسرة</h2>

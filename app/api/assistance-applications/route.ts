@@ -6,7 +6,7 @@ export const runtime = 'nodejs';
 type Person = { name?: unknown; nationalId?: unknown; birthDate?: unknown; detail?: unknown };
 type AssistanceDatabase = {
   prepare(query: string): {
-    bind(...values: unknown[]): { run(): Promise<unknown> };
+    bind(...values: unknown[]): { run(): Promise<{ success: boolean }>; first<T = Record<string, unknown>>(): Promise<T | null> };
     all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
   };
 };
@@ -26,6 +26,7 @@ type Submission = Record<string, unknown> & {
   housingType?: unknown;
   consent?: unknown;
   website?: unknown;
+  submissionCheck?: unknown;
   startedAt?: unknown;
   turnstileToken?: unknown;
   wives?: unknown;
@@ -94,7 +95,8 @@ export async function POST(request: Request) {
   if (!parsed.ok) return json('الطلب غير صالح أو يتجاوز الحجم المسموح.', parsed.status);
   const body: Submission = parsed.data;
 
-  if (body.website) return json('تم استلام الطلب.', 200);
+  // A caught spam trap must not look like a saved application to a human.
+  if (body.website || body.submissionCheck) return json('تعذر إكمال التحقق من الطلب. يرجى مراجعة البيانات والمحاولة مرة أخرى.', 422);
   if (typeof body.startedAt !== 'number' || !Number.isFinite(body.startedAt) || Date.now() - body.startedAt < 2_000 || Date.now() - body.startedAt > 86_400_000) {
     return json('انتهت جلسة النموذج. أعد تحميل الصفحة وحاول مجددًا.', 400);
   }
@@ -183,7 +185,7 @@ export async function POST(request: Request) {
     }
 
     const payloadWithCustomFields = JSON.stringify({ ...JSON.parse(rawPayload), customFields: validatedCustomFields });
-    await database.prepare(`
+    const write = await database.prepare(`
       INSERT INTO assistance_applications (
         national_id, submitted_at, full_name, primary_phone, alternate_phone,
         birth_date, email, marital_status, governorate, original_address,
@@ -196,7 +198,17 @@ export async function POST(request: Request) {
       birthDate, email || null, maritalStatus, governorate, originalAddress,
       currentGovernorate, currentAddress, housingStatus, housingType || null, payloadWithCustomFields,
     ).run();
-    return json('تم استلام طلبك. إذا كان لديك طلب سابق، فلن يتم استبداله. يرجى التواصل مع الإدارة لتصحيح البيانات.', 200);
+    // Confirm persistence, including a previously saved duplicate, without disclosing which case occurred.
+    if (write?.success !== true) return json('تعذر تأكيد حفظ الطلب. يرجى المحاولة لاحقًا.', 500);
+    const confirmed = await database.prepare('SELECT id FROM assistance_applications WHERE national_id = ? LIMIT 1')
+      .bind(nationalId).first<{ id: number }>();
+    if (!confirmed || !Number.isSafeInteger(confirmed.id) || confirmed.id <= 0) {
+      return json('تعذر تأكيد حفظ الطلب. يرجى المحاولة لاحقًا.', 500);
+    }
+    return Response.json({
+      confirmed: true,
+      message: 'تم تأكيد استلام الطلب وحفظه. إذا كان لديك طلب سابق، فلن يتم استبداله. يرجى التواصل مع الإدارة لتصحيح البيانات.',
+    }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
   } catch {
     console.error('Assistance application submission failed');
     return json('تعذر حفظ الطلب حاليًا. يرجى المحاولة لاحقًا.', 500);
