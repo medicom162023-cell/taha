@@ -35,6 +35,7 @@ type Submission = Record<string, unknown> & {
   customFields?: unknown;
 };
 
+const allowedTurnstileHostnames = new Set(['aard.ps', 'aard-figma-test.aard-preview.workers.dev']);
 const allowedGovernorates = new Set(['شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح']);
 const allowedMaritalStatuses = new Set(['متزوج', 'مطلق', 'أرمل']);
 const allowedHousingStatuses = new Set(['لا يوجد ضرر صالح للسكن', 'ضرر جزئي صالح للسكن', 'ضرر كلي غير صالح للسكن']);
@@ -178,8 +179,11 @@ export async function POST(request: Request) {
       method: 'POST',
       body: verificationBody,
     });
-    const verification = await verificationResponse.json() as { success?: boolean; hostname?: string };
-    if (!verification.success || verification.hostname !== 'aard-figma-test.aard-preview.workers.dev') {
+    const verification = await verificationResponse.json() as { success?: boolean; hostname?: string } | null;
+    // Accept only a successful Siteverify result for the exact approved request host.
+    if (!verificationResponse.ok || verification?.success !== true ||
+        !allowedTurnstileHostnames.has(requestUrl.hostname) ||
+        verification.hostname !== requestUrl.hostname) {
       return json('فشل التحقق الأمني. يرجى المحاولة مجددًا.', 403);
     }
 
