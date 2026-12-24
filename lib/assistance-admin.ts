@@ -51,28 +51,65 @@ export async function passwordMatches(candidate: string) {
   return Boolean(password && await safeEqual(candidate, password));
 }
 
+const sessionDurationMs = 8 * 60 * 60 * 1000;
+
+type VerifiedSession = { key: string; expires: number };
+
+// A v3 cookie is signed, but it must also have an active server-side record.
+// Only an HMAC-derived key (never the bearer credential) is stored in D1.
+async function verifiedSession(request: Request): Promise<VerifiedSession | null> {
+  const { ADMIN_SESSION_SECRET: secret } = getAssistanceEnv();
+  if (!secret) return null;
+  const cookie = request.headers.get('cookie')?.split(';').map((item) => item.trim()).find((item) => item.startsWith('aard_admin_session='));
+  const token = cookie?.slice('aard_admin_session='.length);
+  if (!token || token.length > 160) return null;
+  const parts = token.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v3') return null;
+  const [, expiresText, nonce, signature] = parts;
+  if (!/^\d{1,16}$/.test(expiresText) ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(nonce) ||
+      !/^[A-Za-z0-9_-]{43}$/.test(signature)) return null;
+  const expires = Number(expiresText);
+  const now = Date.now();
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + sessionDurationMs) return null;
+  if (!(await safeEqual(signature, await hmac(`v3.${expiresText}.${nonce}`, secret)))) return null;
+  return { key: await hmac(`admin-session:${token}`, secret), expires };
+}
+
 export async function createAdminSession() {
-  const secret = getAssistanceEnv().ADMIN_SESSION_SECRET;
-  if (!secret) throw new Error('ADMIN_SESSION_SECRET is not configured');
-  const expires = Date.now() + 8 * 60 * 60 * 1000;
-  const nonce = crypto.randomUUID();
-  const payload = `v2.${expires}.${nonce}`;
-  return `${payload}.${await hmac(payload, secret)}`;
+  const { ASSISTANCE_DB: db, ADMIN_SESSION_SECRET: secret } = getAssistanceEnv();
+  if (!db || !secret) throw new Error('Admin session storage unavailable');
+  const now = Date.now();
+  const expires = now + sessionDurationMs;
+  const payload = `v3.${expires}.${crypto.randomUUID()}`;
+  const token = `${payload}.${await hmac(payload, secret)}`;
+  const key = await hmac(`admin-session:${token}`, secret);
+  await db.prepare('DELETE FROM assistance_admin_sessions WHERE expires_at <= ?').bind(now).run();
+  await db.prepare('INSERT INTO assistance_admin_sessions (session_key, expires_at) VALUES (?, ?)').bind(key, expires).run();
+  return token;
 }
 
 export async function isAdminRequest(request: Request) {
-  const secret = getAssistanceEnv().ADMIN_SESSION_SECRET;
-  const totpSecret = getAssistanceEnv().ADMIN_TOTP_SECRET;
-  if (!secret || !totpSecret || !validTotpSecret(totpSecret)) return false;
-  const cookie = request.headers.get('cookie')?.split(';').map((item) => item.trim()).find((item) => item.startsWith('aard_admin_session='));
-  const token = cookie?.slice('aard_admin_session='.length);
-  if (!token) return false;
-  const parts = token.split('.');
-  if (parts.length !== 4 || parts[0] !== 'v2') return false;
-  const [, expiresText, nonce, signature] = parts;
-  const expires = Number(expiresText);
-  if (!Number.isFinite(expires) || expires < Date.now() || expires > Date.now() + 8 * 60 * 60 * 1000 || !nonce || !signature) return false;
-  return safeEqual(signature, await hmac(`v2.${expiresText}.${nonce}`, secret));
+  try {
+    const { ASSISTANCE_DB: db, ADMIN_TOTP_SECRET: totpSecret } = getAssistanceEnv();
+    if (!db || !totpSecret || !validTotpSecret(totpSecret)) return false;
+    const session = await verifiedSession(request);
+    if (!session) return false;
+    const row = await db.prepare('SELECT 1 AS active FROM assistance_admin_sessions WHERE session_key = ? AND expires_at = ? AND expires_at > ?')
+      .bind(session.key, session.expires, Date.now()).first<{ active: number }>();
+    return row?.active === 1;
+  } catch {
+    // Fail closed when the session store is unavailable or not migrated.
+    return false;
+  }
+}
+
+export async function revokeAdminSession(request: Request) {
+  const { ASSISTANCE_DB: db, ADMIN_SESSION_SECRET: secret } = getAssistanceEnv();
+  if (!db || !secret) throw new Error('Admin session storage unavailable');
+  const session = await verifiedSession(request);
+  if (!session) return;
+  await db.prepare('DELETE FROM assistance_admin_sessions WHERE session_key = ?').bind(session.key).run();
 }
 
 export function adminJson(data: unknown, status = 200) {

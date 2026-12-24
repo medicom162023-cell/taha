@@ -34,6 +34,18 @@ export default function AssistanceAdmin() {
   useEffect(() => { void loadApplications(); }, [loadApplications]);
   useEffect(() => { if (authenticated) void loadFields(); }, [authenticated, loadFields]);
 
+  async function logout() {
+    try {
+      const response = await fetch('/api/admin/login', { method: 'DELETE' });
+      if (!response.ok) throw new Error('Logout failed');
+      // Reload after successful server revocation to discard sensitive client state
+      // and any in-flight data loads, rather than just hiding the admin panel.
+      window.location.replace(window.location.pathname);
+    } catch {
+      setMessage('تعذر تسجيل الخروج مؤقتًا. يرجى المحاولة مجددًا.');
+    }
+  }
+
   async function login(event: FormEvent) {
     event.preventDefault(); setMessage('جارٍ التحقق...');
     const response = await fetch('/api/admin/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ password, otp }) });
@@ -49,7 +61,7 @@ export default function AssistanceAdmin() {
   if (!authenticated) return <form onSubmit={login} className="mx-auto max-w-md rounded-2xl border bg-white p-7 shadow-lg"><h1 className="mb-6 text-2xl font-extrabold text-[#00466f]">دخول إدارة المساعدات</h1><input type="password" value={password} onChange={(e)=>setPassword(e.target.value)} required className="form-input" placeholder="كلمة مرور الإدارة" /><label className="mt-4 block text-sm font-bold">رمز التحقق من تطبيق المصادقة<input type="text" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(e)=>setOtp(e.target.value.replace(/\D/g, ""))} required className="form-input mt-2" /></label><button className="mt-4 w-full rounded-lg bg-[#51c698] p-3 font-bold text-white">دخول</button>{message&&<p className="mt-3 text-sm">{message}</p>}</form>;
 
   return <div className="mx-auto max-w-7xl space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-3xl font-extrabold text-[#00466f]">إدارة طلبات المساعدات</h1><p className="text-sm text-slate-500">بيانات خاصة — للمخولين فقط</p></div><div className="flex gap-2"><a href="/homepage-admin" className="rounded-lg bg-[#00466f] px-4 py-2 font-bold text-white">إدارة الصفحة الرئيسية</a><button onClick={async()=>{await fetch('/api/admin/login',{method:'DELETE'});setAuthenticated(false);}} className="rounded-lg border px-4 py-2">تسجيل الخروج</button></div></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-3xl font-extrabold text-[#00466f]">إدارة طلبات المساعدات</h1><p className="text-sm text-slate-500">بيانات خاصة — للمخولين فقط</p></div><div className="flex gap-2"><a href="/homepage-admin" className="rounded-lg bg-[#00466f] px-4 py-2 font-bold text-white">إدارة الصفحة الرئيسية</a><button onClick={logout} className="rounded-lg border px-4 py-2">تسجيل الخروج</button></div></div>
     <div className="flex gap-2"><button onClick={()=>setTab('applications')} className={`rounded-lg px-5 py-2 font-bold ${tab==='applications'?'bg-[#00466f] text-white':'bg-white'}`}>المستفيدون</button><button onClick={()=>setTab('fields')} className={`rounded-lg px-5 py-2 font-bold ${tab==='fields'?'bg-[#00466f] text-white':'bg-white'}`}>إدارة الحقول</button></div>
     {message&&<div className="rounded-lg bg-blue-50 p-3 text-sm">{message}</div>}
     {tab==='applications' ? <div className="rounded-2xl border bg-white p-5">

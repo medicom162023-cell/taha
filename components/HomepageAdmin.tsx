@@ -42,6 +42,18 @@ export default function HomepageAdmin() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
+  async function logout() {
+    try {
+      const response = await fetch('/api/admin/login', { method: 'DELETE' });
+      if (!response.ok) throw new Error('Logout failed');
+      // Reload after successful server revocation to discard sensitive client state
+      // and any in-flight data loads, rather than just hiding the admin panel.
+      window.location.replace(window.location.pathname);
+    } catch {
+      setMessage('تعذر تسجيل الخروج مؤقتًا. يرجى المحاولة مجددًا.');
+    }
+  }
+
   async function login(event: FormEvent) {
     event.preventDefault(); setMessage('جارٍ التحقق...');
     const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password, otp }) });
@@ -58,7 +70,7 @@ export default function HomepageAdmin() {
   if (!authenticated) return <form onSubmit={login} className="mx-auto mt-16 max-w-md rounded-2xl border bg-white p-7 shadow-lg"><h1 className="mb-2 text-2xl font-extrabold text-[#00466f]">دخول إدارة الصفحة الرئيسية</h1><p className="mb-6 text-sm text-slate-500">استخدم كلمة مرور الإدارة نفسها</p><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required className="form-input" placeholder="كلمة مرور الإدارة" /><label className="mt-4 block text-sm font-bold">رمز التحقق من تطبيق المصادقة<input type="text" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={(e)=>setOtp(e.target.value.replace(/\D/g, ""))} required className="form-input mt-2" /></label><button className="mt-4 w-full rounded-lg bg-[#51c698] p-3 font-bold text-white">دخول</button>{message && <p className="mt-3 text-sm">{message}</p>}</form>;
 
   return <div className="mx-auto max-w-[1450px] space-y-5">
-    <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#00466f] p-6 text-white shadow-lg"><div><p className="text-sm text-[#8ee0c0]">لوحة إدارة المحتوى</p><h1 className="mt-1 text-3xl font-extrabold">إدارة الصفحة الرئيسية</h1><p className="mt-2 text-sm text-white/70">تعديل النصوص والصور والعناصر مع حفظ كل قسم منفصلًا</p></div><div className="flex gap-2"><a href="/" target="_blank" className="rounded-lg bg-white/10 px-4 py-2 font-bold">معاينة الموقع ↗</a><a href="/assistance-admin" className="rounded-lg bg-white/10 px-4 py-2 font-bold">إدارة المساعدات</a><button onClick={async () => { await fetch('/api/admin/login', { method: 'DELETE' }); setAuthenticated(false); }} className="rounded-lg border border-white/30 px-4 py-2">خروج</button></div></header>
+    <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#00466f] p-6 text-white shadow-lg"><div><p className="text-sm text-[#8ee0c0]">لوحة إدارة المحتوى</p><h1 className="mt-1 text-3xl font-extrabold">إدارة الصفحة الرئيسية</h1><p className="mt-2 text-sm text-white/70">تعديل النصوص والصور والعناصر مع حفظ كل قسم منفصلًا</p></div><div className="flex gap-2"><a href="/" target="_blank" className="rounded-lg bg-white/10 px-4 py-2 font-bold">معاينة الموقع ↗</a><a href="/assistance-admin" className="rounded-lg bg-white/10 px-4 py-2 font-bold">إدارة المساعدات</a><button onClick={logout} className="rounded-lg border border-white/30 px-4 py-2">خروج</button></div></header>
     {needsMigration && <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-800">يلزم تنفيذ ملف الهجرة 0002_homepage_dashboard.sql قبل أول حفظ.</div>}
     {message && <div className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{message}</div>}
     <div className="grid gap-5 lg:grid-cols-[250px_1fr]">

@@ -1,4 +1,4 @@
-import { createAdminSession, passwordMatches, sameOrigin, adminJson, adminSecurityConfigured, allowAdminLoginAttempt, consumeAdminTotp } from '@/lib/assistance-admin';
+import { createAdminSession, passwordMatches, sameOrigin, adminJson, adminSecurityConfigured, allowAdminLoginAttempt, consumeAdminTotp, revokeAdminSession } from '@/lib/assistance-admin';
 import { readJsonObject } from '../../../../lib/request-json';
 
 export const runtime = 'nodejs';
@@ -33,7 +33,13 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   if (!sameOrigin(request)) return adminJson({ message: 'مصدر الطلب غير مسموح.' }, 403);
-  const response = adminJson({ message: 'تم تسجيل الخروج.' });
-  response.headers.append('Set-Cookie', 'aard_admin_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
-  return response;
+  try {
+    await revokeAdminSession(request);
+    const response = adminJson({ message: 'تم تسجيل الخروج.' });
+    response.headers.append('Set-Cookie', 'aard_admin_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+    return response;
+  } catch {
+    // Do not tell the client logout succeeded if the server could not revoke the session.
+    return adminJson({ message: 'تعذر تسجيل الخروج مؤقتًا. يرجى المحاولة مجددًا.' }, 503);
+  }
 }
