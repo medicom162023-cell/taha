@@ -30,6 +30,8 @@ function Repeater({
   items,
   setItems,
   max,
+  min = 1,
+  addLabel = "+ إضافة",
   detailLabel,
   includeIdentity = false,
   includeBirthDate = false,
@@ -38,6 +40,8 @@ function Repeater({
   items: Person[];
   setItems: (items: Person[]) => void;
   max: number;
+  min?: number;
+  addLabel?: string;
   detailLabel?: string;
   includeIdentity?: boolean;
   includeBirthDate?: boolean;
@@ -54,7 +58,7 @@ function Repeater({
         <div key={index} className="rounded-xl border border-[#dce7e9] bg-[#f9fbfb] p-4">
           <div className="mb-4 flex items-center justify-between">
             <h4 className="font-bold text-[#00466f]">{title} {index + 1}</h4>
-            {items.length > 1 && (
+            {items.length > min && (
               <button type="button" onClick={() => setItems(items.filter((_, i) => i !== index))} className="text-sm font-semibold text-red-600">
                 حذف
               </button>
@@ -84,7 +88,7 @@ function Repeater({
       ))}
       {items.length < max && (
         <button type="button" onClick={() => setItems([...items, emptyPerson()])} className="rounded-lg border border-[#51c698] px-4 py-2 text-sm font-bold text-[#318c6a] hover:bg-[#effaf6]">
-          + إضافة
+          {addLabel}
         </button>
       )}
     </div>
@@ -99,7 +103,7 @@ export default function AssistanceRegistrationForm() {
   const [hasDisability, setHasDisability] = useState('لا');
   const [hasWarInjury, setHasWarInjury] = useState('لا');
   const [wives, setWives] = useState<Person[]>([emptyPerson()]);
-  const [children, setChildren] = useState<Person[]>([emptyPerson()]);
+  const [children, setChildren] = useState<Person[]>([]);
   const [chronicPatients, setChronicPatients] = useState<Person[]>([emptyPerson()]);
   const [peopleWithDisabilities, setPeopleWithDisabilities] = useState<Person[]>([emptyPerson()]);
   const [warInjured, setWarInjured] = useState<Person[]>([emptyPerson()]);
@@ -121,7 +125,7 @@ export default function AssistanceRegistrationForm() {
       startedAt: startedAt.current,
       turnstileToken: fields['cf-turnstile-response'],
       wives: maritalStatus === 'متزوج' ? wives : [],
-      children: children.filter((person) => person.name.trim()),
+      children,
       chronicPatients: hasChronic === 'نعم' ? chronicPatients : [],
       peopleWithDisabilities: hasDisability === 'نعم' ? peopleWithDisabilities : [],
       warInjured: hasWarInjury === 'نعم' ? warInjured : [],
@@ -144,7 +148,7 @@ export default function AssistanceRegistrationForm() {
       setHasDisability('لا');
       setHasWarInjury('لا');
       setWives([emptyPerson()]);
-      setChildren([emptyPerson()]);
+      setChildren([]);
       setChronicPatients([emptyPerson()]);
       setPeopleWithDisabilities([emptyPerson()]);
       setWarInjured([emptyPerson()]);
@@ -198,7 +202,7 @@ export default function AssistanceRegistrationForm() {
           <select name="maritalStatus" value={maritalStatus} onChange={(e) => setMaritalStatus(e.target.value)} required className="form-input"><option value="">اختر الحالة</option><option>متزوج</option><option>مطلق</option><option>أرمل</option></select>
         </Field>
         {maritalStatus === 'متزوج' && <Repeater title="الزوجة" items={wives} setItems={setWives} max={4} includeIdentity includeBirthDate />}
-        <div className="pt-2"><h3 className="mb-4 font-bold text-[#17364c]">الأبناء</h3><Repeater title="الابن/الابنة" items={children} setItems={setChildren} max={20} includeIdentity includeBirthDate /></div>
+        <div className="pt-2"><h3 className="mb-4 font-bold text-[#17364c]">الأبناء</h3>{children.length === 0 && <p className="mb-3 text-sm text-slate-600">إذا لم يكن لديك أبناء، يمكنك ترك هذا القسم فارغًا.</p>}<Repeater title="الابن/الابنة" items={children} setItems={setChildren} min={0} max={20} addLabel="+ إضافة ابن/ابنة" includeIdentity includeBirthDate /></div>
       </section>
 
       <section className="form-section">

@@ -27,7 +27,20 @@ try {
   hooks.deregister();
 }
 
+const child = { name: 'Synthetic child', nationalId: '000000001', birthDate: '2010-01-01' };
+const childrenCases = [
+  { name: 'accept zero children', children: [], status: 200, writes: 1 },
+  { name: 'accept one child', children: [child], status: 200, writes: 1 },
+  { name: 'accept two children', children: [child, { ...child, nationalId: '000000002' }], status: 200, writes: 1 },
+  { name: 'reject added child with empty name', children: [{ ...child, name: '   ' }], status: 422, writes: 0, calls: 0 },
+  { name: 'reject added child with missing identity', children: [{ ...child, nationalId: '' }], status: 422, writes: 0, calls: 0 },
+  { name: 'reject added child with missing birth date', children: [{ ...child, birthDate: '' }], status: 422, writes: 0, calls: 0 },
+  { name: 'accept maximum of 20 children', children: Array.from({ length: 20 }, (_, i) => ({ ...child, nationalId: String(i + 1).padStart(9, '0') })), status: 200, writes: 1 },
+  { name: 'reject more than 20 children', children: Array.from({ length: 21 }, (_, i) => ({ ...child, nationalId: String(i + 1).padStart(9, '0') })), status: 422, writes: 0, calls: 0 },
+].map(scenario => ({ ...scenario, host: production, result: { success: true, hostname: production } }));
+
 const cases = [
+  ...childrenCases,
   { name: 'accept valid www token', host: www, result: { success: true, hostname: www }, status: 200, writes: 1 },
   { name: 'reject apex token on www', host: www, result: { success: true, hostname: production }, status: 403, writes: 0 },
   { name: 'reject www token on apex', host: production, result: { success: true, hostname: www }, status: 403, writes: 0 },
@@ -60,7 +73,16 @@ for (const scenario of cases) {
         prepare(query) {
           if (query.trim().startsWith('SELECT')) return { all: async () => ({ results: [] }) };
           assert.match(query, /INSERT INTO assistance_applications/);
-          return { bind: () => ({ run: async () => { writes += 1; } }) };
+          return { bind: (...values) => ({ run: async () => {
+            writes += 1;
+            const payload = JSON.parse(values.at(-1));
+            assert.equal(payload.children.length, (scenario.children ?? []).length);
+            for (const [index, person] of payload.children.entries()) {
+              assert.equal(person.name, scenario.children[index].name);
+              assert.equal(person.nationalId, scenario.children[index].nationalId);
+              assert.equal(person.birthDate, scenario.children[index].birthDate);
+            }
+          } }) };
         },
       },
     } };
@@ -82,7 +104,7 @@ for (const scenario of cases) {
         housingStatus: 'لا يوجد ضرر صالح للسكن', housingType: 'ملك',
         consent: 'yes', startedAt: Date.now() - 5000,
         turnstileToken: scenario.token ?? 'fake-test-token',
-        children: [], chronicPatients: [], peopleWithDisabilities: [], warInjured: [],
+        children: scenario.children ?? [], chronicPatients: [], peopleWithDisabilities: [], warInjured: [],
       }),
     }));
     assert.equal(response.status, scenario.status);
