@@ -35,7 +35,7 @@ type Submission = Record<string, unknown> & {
   customFields?: unknown;
 };
 
-const allowedTurnstileHostnames = new Set(['aard.ps', 'aard-figma-test.aard-preview.workers.dev']);
+const allowedTurnstileHostnames = new Set(['aard.ps', 'www.aard.ps', 'aard-figma-test.aard-preview.workers.dev']);
 const allowedGovernorates = new Set(['شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح']);
 const allowedMaritalStatuses = new Set(['متزوج', 'مطلق', 'أرمل']);
 const allowedHousingStatuses = new Set(['لا يوجد ضرر صالح للسكن', 'ضرر جزئي صالح للسكن', 'ضرر كلي غير صالح للسكن']);

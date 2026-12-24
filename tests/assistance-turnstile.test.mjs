@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
 const production = 'aard.ps';
+const www = 'www.aard.ps';
 const preview = 'aard-figma-test.aard-preview.workers.dev';
 
 // Stub only the OpenNext runtime binding. The actual route is imported unchanged.
@@ -27,6 +28,12 @@ try {
 }
 
 const cases = [
+  { name: 'accept valid www token', host: www, result: { success: true, hostname: www }, status: 200, writes: 1 },
+  { name: 'reject apex token on www', host: www, result: { success: true, hostname: production }, status: 403, writes: 0 },
+  { name: 'reject www token on apex', host: production, result: { success: true, hostname: www }, status: 403, writes: 0 },
+  { name: 'reject preview token on www', host: www, result: { success: true, hostname: preview }, status: 403, writes: 0 },
+  { name: 'reject www token on preview', host: preview, result: { success: true, hostname: www }, status: 403, writes: 0 },
+  { name: 'reject deceptive www suffix', host: 'www.aard.ps.example.invalid', result: { success: true, hostname: 'www.aard.ps.example.invalid' }, status: 403, writes: 0 },
   { name: 'accept valid production token', host: production, result: { success: true, hostname: production }, status: 200, writes: 1 },
   { name: 'accept valid preview token', host: preview, result: { success: true, hostname: preview }, status: 200, writes: 1 },
   { name: 'reject preview token on production', host: production, result: { success: true, hostname: preview }, status: 403, writes: 0 },
